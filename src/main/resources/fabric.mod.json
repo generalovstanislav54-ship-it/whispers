@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "everfall_whispers",
+  "version": "1.0.0",
+  "name": "Everfall Whispers",
+  "description": "Шёпот бездны: личные галлюцинации и чёрный двойник",
+  "environment": "*",
+  "entrypoints": { "main": ["com.everfall.whispers.Whispers"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "java": ">=21", "fabric-api": "*" }
+}
