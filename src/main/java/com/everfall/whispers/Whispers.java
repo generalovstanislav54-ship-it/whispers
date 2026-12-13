@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
@@ -52,6 +53,7 @@ public class Whispers implements ModInitializer {
 
     private static final class Session {
         boolean test;
+        boolean manual;
         int testIndex;
         int wait;
         String last = "";
@@ -74,6 +76,9 @@ public class Whispers implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
                 Commands.literal("whispers").requires(source -> source.hasPermission(2))
                         .then(Commands.literal("test").executes(c -> test(c.getSource())))
+                        .then(Commands.literal("double")
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(c -> summonDouble(c.getSource(), EntityArgument.getPlayer(c, "player")))))
                         .then(Commands.literal("stop").executes(c -> stop(c.getSource())))
                         .then(Commands.literal("status").executes(c -> status(c.getSource())))
                         .then(Commands.literal("on").executes(c -> toggle(c.getSource(), true)))
@@ -90,6 +95,24 @@ public class Whispers implements ModInitializer {
         s.wait = 20;
         sessions.put(player.getUUID(), s);
         reply(source, "Тест запущен: все события по очереди, примерно минута.");
+        return 1;
+    }
+
+    // двойник сразу и без сообщений цели
+    private int summonDouble(CommandSourceStack source, ServerPlayer player) {
+        Session s = sessions.get(player.getUUID());
+        if (s == null) {
+            s = new Session();
+            s.manual = true;
+            s.wait = Integer.MAX_VALUE;
+            sessions.put(player.getUUID(), s);
+        }
+        spawnGhost(player, s);
+        if (s.ghost == null) {
+            reply(source, "Нет подходящего места для двойника. Попробуй ещё раз на открытой местности.");
+            return 0;
+        }
+        reply(source, "Двойник появился у " + player.getGameProfile().getName() + ".");
         return 1;
     }
 
@@ -160,7 +183,7 @@ public class Whispers implements ModInitializer {
                 s.wait = between(600, 1200);
                 sessions.put(player.getUUID(), s);
             }
-            if (!s.test && !enabled) {
+            if (s.manual ? s.ghost == null : !s.test && !enabled) {
                 removeGhost(player, s);
                 sessions.remove(player.getUUID());
                 continue;
@@ -218,15 +241,14 @@ public class Whispers implements ModInitializer {
             }
             case "behind" -> sound(player, "entity.enderman.stare", behind(player, 3), 0.5f, 0.5f);
             case "message" -> message(player, MESSAGES[random.nextInt(MESSAGES.length)]);
-            case "nausea" -> player.addEffect(new MobEffectInstance(MobEffects.CONFUSION, 140, 0, true, false));
+            case "nausea" -> message(player, "Они уже рядом");
             case "darkness" -> {
                 player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 80, 0, true, false));
                 sound(player, "entity.warden.nearby_closer", behind(player, 4), 0.8f, 0.6f);
             }
             case "particles" -> {
                 Vec3 p = player.getEyePosition().add(player.getLookAngle().scale(3));
-                player.serverLevel().sendParticles(player, ParticleTypes.SOUL, false, p.x, p.y, p.z, 25, 1.0, 0.7, 1.0, 0.02);
-                player.serverLevel().sendParticles(player, ParticleTypes.SQUID_INK, false, p.x, p.y, p.z, 12, 0.5, 0.5, 0.5, 0.01);
+                player.serverLevel().sendParticles(player, ParticleTypes.SOUL, false, p.x, p.y, p.z, 6, 1.0, 0.7, 1.0, 0.02);
             }
             case "double" -> spawnGhost(player, s);
             default -> {
@@ -276,7 +298,7 @@ public class Whispers implements ModInitializer {
         for (int attempt = 0; attempt < 60; attempt++) {
             double turn = random.nextInt(10) < 7 ? random.nextInt(91) - 45 : 180 + random.nextInt(81) - 40;
             double yaw = Math.toRadians(player.getYRot() + turn);
-            double distance = between(8, 18);
+            double distance = between(5, 10);
             BlockPos base = BlockPos.containing(player.getX() - Math.sin(yaw) * distance, player.getY(),
                     player.getZ() + Math.cos(yaw) * distance);
             if (!level.isLoaded(base)) continue;
@@ -288,7 +310,7 @@ public class Whispers implements ModInitializer {
                         ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
                 if (hit.getType() != HitResult.Type.MISS) continue;
                 // предпочитаем места у стен и деревьев
-                int score = 0;
+                int score = level.getMaxLocalRawBrightness(p.above()) / 3;
                 for (Direction d : Direction.Plane.HORIZONTAL) {
                     if (solid(level, p.above().relative(d))) score++;
                 }
@@ -325,7 +347,7 @@ public class Whispers implements ModInitializer {
         s.ghost = ghost;
         s.ghostLevel = level;
         s.mimic = s.test || random.nextInt(8) == 0;
-        s.ghostTicks = s.mimic ? 100 : between(100, 240);
+        s.ghostTicks = s.mimic ? 200 : between(160, 300);
         s.offset = spot.subtract(player.position());
         s.history.clear();
 
@@ -354,7 +376,7 @@ public class Whispers implements ModInitializer {
     private void tickGhost(ServerPlayer player, Session s) {
         if (s.ghost == null) return;
         if (player.serverLevel() != s.ghostLevel || --s.ghostTicks <= 0
-                || player.position().distanceTo(s.ghost.position()) < 5) {
+                || player.position().distanceTo(s.ghost.position()) < 3) {
             removeGhost(player, s);
             return;
         }
